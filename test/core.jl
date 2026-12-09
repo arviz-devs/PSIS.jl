@@ -43,11 +43,20 @@ using DimensionalData: Dimensions, DimArray
         @test result.ess ≈ ess_is(result)
 
         @testset "show" begin
-            @test sprint(show, "text/plain", result) == """
+            good_dist = PSIS.GeneralizedPareto(1.0, 1.0, 0.3)
+            good = PSISResult(log_weights, reff, tail_length, good_dist, false)
+            @test sprint(show, "text/plain", good) == """
                 PSISResult with 500 draws, 1 chains, and 1 parameters
-                Pareto shape (k) diagnostic values:
-                                    Count       Min. ESS
-                 (-Inf, 0.5]  good  1 (100.0%)  $(floor(Int, result.ess))"""
+                Pareto shape (k) diagnostic value:
+                                    Shape k  ESS
+                 (-Inf, 0.5]  good  0.3      $(floor(Int, good.ess))"""
+            failed_dist = PSIS.GeneralizedPareto(0, NaN, NaN)
+            failed = PSISResult(log_weights, reff, 3, failed_dist, false)
+            @test sprint(show, "text/plain", failed) == """
+                PSISResult with 500 draws, 1 chains, and 1 parameters
+                Pareto shape (k) diagnostic value:
+                             Shape k  ESS
+                 ——  failed  NaN      ——"""
         end
     end
 
