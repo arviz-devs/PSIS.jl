@@ -392,10 +392,16 @@ end
 function psis_tail!(logw, logμ)
     T = eltype(logw)
     logw_max = logw[end]
+    # a tail that is constant up to rounding is a point mass, the limit of the generalized
+    # Pareto distribution as k → -Inf, so skip the fit and smoothing.
+    if exp(first(logw) - logw_max) ≈ 1
+        return logw, GeneralizedPareto(zero(T), zero(T), T(-Inf))
+    end
     # to improve numerical stability, we first shift the log-weights to have a maximum of 0,
     # equivalent to scaling the weights to have a maximum of 1.
     μ_scaled = exp(logμ - logw_max)
-    w_scaled = (logw .= exp.(logw .- logw_max) .- μ_scaled)
+    # with `expm1` to avoid cancellation near the cutoff.
+    w_scaled = (logw .= exp.(logw .- logw_max) .* .-expm1.(logμ .- logw))
     tail_dist = fit_gpd(w_scaled; prior_adjusted=true, sorted=true)
     # undo the scaling
     k = pareto_shape(tail_dist)
@@ -405,6 +411,9 @@ function psis_tail!(logw, logμ)
             # undo scaling in the log-weights
             logw[i] = min(log(quantile(tail_dist, p[i]) + μ_scaled), 0) + logw_max
         end
+    else
+        # the fit failed, so undo the scaling to restore the log-weights
+        logw .= log.(w_scaled .+ μ_scaled) .+ logw_max
     end
     return logw, tail_dist
 end
