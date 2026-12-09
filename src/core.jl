@@ -6,6 +6,13 @@ const SHAPE_DIAGNOSTIC_CATEGORIES = (
     ("(1, Inf)", "very bad", >(1)),
     ("——", "failed", isnan),
 )
+const SHAPE_DIAGNOSTIC_FORMATS = Dict(
+    "good" => (),
+    "okay" => (; color=:yellow),
+    "bad" => (bold=true, color=:light_red),
+    "very bad" => (bold=true, color=:red),
+    "failed" => (; color=:red),
+)
 const BAD_SHAPE_SUMMARY = "Resulting importance sampling estimates are likely to be unstable."
 const VERY_BAD_SHAPE_SUMMARY = "Corresponding importance sampling estimates are likely to be unstable and are unlikely to converge with additional samples."
 
@@ -125,13 +132,7 @@ function _print_pareto_shape_summary(io::IO, r::PSISResult; kwargs...)
         return (range=range, desc=desc, count_perc=(count, perc), ess_min=ess_min)
     end
     rows = filter(r -> r.count_perc[1] > 0, rows)
-    formats = Dict(
-        "good" => (),
-        "okay" => (; color=:yellow),
-        "bad" => (bold=true, color=:light_red),
-        "very bad" => (bold=true, color=:red),
-        "failed" => (; color=:red),
-    )
+    length(k) == 1 && return _print_pareto_shape_single(io, only(k), only(rows))
 
     col_padding = " "
     col_delim = ""
@@ -162,11 +163,21 @@ function _print_pareto_shape_summary(io::IO, r::PSISResult; kwargs...)
         println(io)
         print(io, col_padding, _pad_left(r.range, col_widths[1]), col_delim_tot)
         print(io, _pad_right(r.desc, col_widths[2]), col_delim_tot)
-        format = formats[r.desc]
+        format = SHAPE_DIAGNOSTIC_FORMATS[r.desc]
         printstyled(io, _pad_left(count, col_widths[3]); format...)
         printstyled(io, " ", _pad_right(perc_str, col_widths[4]); format...)
         print(io, col_delim_tot, isfinite(r.ess_min) ? floor(Int, r.ess_min) : "——")
     end
+    return nothing
+end
+
+# the table above with one row, and the shape and ESS in place of the count and minimum ESS
+function _print_pareto_shape_single(io::IO, k, (; range, desc, ess_min))
+    println(io, "Pareto shape (k) diagnostic value:")
+    printstyled(io, " "^(length(range) + length(desc) + 5), "Shape k  ESS"; bold=true)
+    print(io, "\n ", range, "  ", desc, "  ")
+    printstyled(io, rpad(@sprintf("%.2g", k), 7); SHAPE_DIAGNOSTIC_FORMATS[desc]...)
+    print(io, "  ", isfinite(ess_min) ? floor(Int, ess_min) : "——")
     return nothing
 end
 
