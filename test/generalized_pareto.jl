@@ -17,12 +17,5 @@ using Test
             @test dhat ≠ dhat2
             @test dhat == PSIS.prior_adjust_shape(dhat2, length(x))
         end
-        @testset "nearly uniform" begin
-            x = ones(200_000)
-            dhat = PSIS.fit_gpd(x; μ=1.0, min_points=80)
-            @test dhat.μ == 1.0
-            @test dhat.σ == 0.0
-            @test dhat.k == -1
-        end
     end
 end

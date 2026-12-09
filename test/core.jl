@@ -288,6 +288,27 @@ end
         )
     end
 
+    @testset "constant tail" begin
+        # constant, constant up to rounding, and constant above the cutoff
+        for logr in (
+            fill(5.0, 1_000),
+            5 .+ 5e-16 .* randn(StableRNG(1), 1_000),
+            vcat(zeros(905), fill(5.0, 95)),
+        )
+            result = psis(logr; normalize=false)
+            @test result.pareto_shape == -Inf
+            @test result.log_weights == logr
+        end
+    end
+
+    @testset "failed fit keeps the log-weights" begin
+        # over a quarter of the tail equals the cutoff, so the fit fails
+        logr = vcat(zeros(960), range(1, 3; length=40))
+        result = psis(logr; normalize=false, warn=false)
+        @test isnan(result.pareto_shape)
+        @test result.log_weights ≈ logr
+    end
+
     @testset "test against reference values" begin
         rng = StableRNG(42)
         proposal = Normal()

@@ -70,14 +70,12 @@ The fit is performed using the Empirical Bayes method of [ZhangStephens2009](@ci
 """
 function fit_gpd(x::AbstractArray; prior_adjusted::Bool=true, kwargs...)
     tail_dist = fit_gpd_empiricalbayes(x; kwargs...)
-    if prior_adjusted && !_is_uniform(tail_dist)
+    if prior_adjusted
         return prior_adjust_shape(tail_dist, length(x))
     else
         return tail_dist
     end
 end
-
-_is_uniform(d::GeneralizedPareto) = iszero(d.σ) && isone(-d.k)
 
 # Note: our k is ZhangStephens2009's -k, and our θ is ZhangStephens2009's -θ
 
@@ -86,14 +84,6 @@ function fit_gpd_empiricalbayes(
 )
     # fitting is faster when the data are sorted
     xsorted = sorted ? vec(x) : sort(vec(x))
-    xmin = first(xsorted)
-    xmax = last(xsorted)
-    if xmin ≈ xmax
-        # support is nearly a point. solution is not unique; any solution satisfying the
-        # constraints σ/k ≈ 0 and k < 0 is acceptable. we choose the k = -1 solution, i.e.
-        # the uniform distribution
-        return GeneralizedPareto(μ, xmax - μ, -1)
-    end
     # estimate θ using empirical bayes
     θ_hat = _fit_gpd_θ_empirical_bayes(μ, xsorted, min_points)
     # estimate remaining parameters using MLE
