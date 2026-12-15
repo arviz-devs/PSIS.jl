@@ -24,5 +24,21 @@ using Test
             @test dhat.σ == 0.0
             @test dhat.k == -1
         end
+        @testset "data that are nearly constant but not relative to μ" begin
+            μ = 1e8
+            x = μ .+ rand(StableRNG(1), Distributions.GeneralizedPareto(0, 0.01, 0.3), 1000)
+            dhat = PSIS.fit_gpd(x; μ=μ)
+            dhat_shifted = PSIS.fit_gpd(x .- μ)
+            @test dhat.σ == dhat_shifted.σ
+            @test dhat.k == dhat_shifted.k
+        end
+    end
+
+    @testset "_log_standard_quantile" begin
+        @testset for k in (-2.0, -1e-10, 0.0, 1e-10, 0.5, 3000.0), p in (0.01, 0.5, 0.99)
+            L = -log1p(-big(p))
+            logq = iszero(k) ? log(L) : log(expm1(k * L) / k)
+            @test PSIS._log_standard_quantile(k, p) ≈ logq
+        end
     end
 end

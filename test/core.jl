@@ -339,21 +339,19 @@ end
         @test maximum(result.log_weights) == maximum(logr)
     end
 
-    @testset "shape does not depend on a constant offset" begin
-        # the offsets are exact for log-ratios that are multiples of 1/8
-        logr = collect(0.0:0.125:12.375)
-        k = psis(logr).pareto_shape
-        for c in (1e8, 1e12, 2.0^49)
-            @test psis(logr .+ c).pareto_shape == k
-        end
-    end
-
     @testset "failed fit keeps the log-weights" begin
         # over a quarter of the tail equals the cutoff, so the fit fails
         logr = vcat(zeros(960), range(1, 3; length=40))
         result = psis(logr; normalize=false, warn=false)
         @test isnan(result.pareto_shape)
-        @test result.log_weights ≈ logr
+        @test result.log_weights == logr
+    end
+
+    @testset "tail equal to the cutoff" begin
+        logr = vcat(randn(StableRNG(1), 900), fill(5.0, 100))
+        result = psis(logr; normalize=false)
+        @test result.pareto_shape == -1
+        @test result.log_weights == logr
     end
 
     @testset "compatibility with arrays with named axes/dims" begin

@@ -402,9 +402,9 @@ function psis_tail!(logw, logμ)
         return logw, GeneralizedPareto(zero(T), zero(T), -one(T))
     end
     logxmax = LogExpFunctions.log1mexp(logμ_scaled)
-    logr = (
-        logw .= (logw .- logw_max) .+ LogExpFunctions.log1mexp.(logμ .- logw) .- logxmax
-    )
+    logr = map(logw) do logwᵢ
+        return (logwᵢ - logw_max) + LogExpFunctions.log1mexp(logμ - logwᵢ) - logxmax
+    end
     k, logσ = _fit_gpd_logratios(logr, 30)
     logσ_scaled = logσ + logxmax
     tail_dist = prior_adjust_shape(GeneralizedPareto(zero(T), exp(logσ_scaled), k), M)
@@ -415,9 +415,6 @@ function psis_tail!(logw, logμ)
             logx = logσ_scaled + _log_standard_quantile(k, p[i])
             logw[i] = min(LogExpFunctions.logaddexp(logμ_scaled, logx), 0) + logw_max
         end
-    else
-        # restore the log-weights
-        logw .= LogExpFunctions.logaddexp.(logμ_scaled, logr .+ logxmax) .+ logw_max
     end
     return logw, tail_dist
 end

@@ -30,13 +30,11 @@ GeneralizedPareto(μ, σ, k) = GeneralizedPareto(Base.promote(μ, σ, k)...)
 # logarithm of the quantile of `GeneralizedPareto(0, 1, k)` at `p`
 function _log_standard_quantile(k::Real, p::Real)
     nlog1pp = -log1p(-p)
-    if abs(k) < eps()
+    if iszero(k)
         return log(nlog1pp)
-    elseif k > 0
-        return LogExpFunctions.logexpm1(k * nlog1pp) - log(k)
-    else
-        return LogExpFunctions.log1mexp(k * nlog1pp) - log(-k)
     end
+    q = expm1(k * nlog1pp) / k
+    return isfinite(q) ? log(q) : k * nlog1pp - log(k)
 end
 
 #
@@ -81,16 +79,12 @@ function fit_gpd_empiricalbayes(
 )
     # fitting is faster when the data are sorted
     xsorted = sorted ? vec(x) : sort(vec(x))
-    xmin = first(xsorted)
-    xmax = last(xsorted)
-    if xmin ≈ xmax
-        # support is nearly a point. solution is not unique; any solution satisfying the
-        # constraints σ/k ≈ 0 and k < 0 is acceptable. we choose the k = -1 solution, i.e.
-        # the uniform distribution
-        return GeneralizedPareto(μ, xmax - μ, -1)
+    xmax_μ = last(xsorted) - μ
+    if iszero(xmax_μ)
+        return GeneralizedPareto(μ, xmax_μ, -1)
     end
-    xmax_μ = xmax - μ
-    logr = map(xi -> log(xi - μ) - log(xmax_μ), xsorted)
+    logxmax_μ = log(xmax_μ)
+    logr = map(xi -> log(xi - μ) - logxmax_μ, xsorted)
     k, logσ = _fit_gpd_logratios(logr, min_points)
     return GeneralizedPareto(μ, exp(logσ) * xmax_μ, k)
 end
@@ -106,26 +100,27 @@ end
 # overflow or underflow.
 function _fit_gpd_logratios(logr::AbstractVector{T}, min_points::Int) where {T<:Real}
     if -expm1(first(logr)) ≤ sqrt(eps(T))
-        # support is nearly a point, see `fit_gpd_empiricalbayes`
+        # support is nearly a point. solution is not unique; any solution satisfying the
+        # constraints σ/k ≈ 0 and k < 0 is acceptable. we choose the k = -1 solution, i.e.
+        # the uniform distribution
         return -one(T), zero(T)
     end
     n = length(logr)
     logr₂₅ = logr[max(fld(n + 2, 4), 1)]
     ρ = exp.(logr .- logr₂₅)
     # the empirical prior of Zhang & Stephens (2009) for φ is
-    # GeneralizedPareto(-r₂₅, 1/6, 1/2), whose quantiles are z/6 - r₂₅ with
-    # z = 2 expm1(-log1p(-p) / 2)
+    # GeneralizedPareto(-r₂₅, 1/6, 1/2), whose quantile at p is expm1(-log1p(-p) / 2) / 3 - r₂₅
     r₂₅ = exp(logr₂₅)
     p = uniform_probabilities(T, min_points + floor(Int, sqrt(n)))
     φ = map(pⱼ -> expm1(-log1p(-pⱼ) / 2) / 3 - r₂₅, p)
     # profile log-likelihood up to a constant, with σ / x₂₅ = k/φ
-    lθ = map(φ) do φⱼ
+    lφ = map(φ) do φⱼ
         kⱼ = _gpd_k_given_φ(ρ, logr, logr₂₅, φⱼ)
         return -n * (log(kⱼ / φⱼ) + kⱼ + 1)
     end
-    # posterior mean of φ, with the weights relative to the largest one
-    w = (lθ .= exp.(lθ .- maximum(lθ)))
-    φ_hat = mapreduce(*, +, w, φ) / sum(w)
+    # posterior mean of φ
+    w = LogExpFunctions.softmax!(lφ)
+    φ_hat = LinearAlgebra.dot(w, φ)
     k = _gpd_k_given_φ(ρ, logr, logr₂₅, φ_hat)
     return k, log(k / φ_hat) + logr₂₅
 end
