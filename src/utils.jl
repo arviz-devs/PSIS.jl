@@ -1,6 +1,6 @@
 function uniform_probabilities(T, npoints::Integer)
     pmin = 1 / (2 * T(npoints))
-    return pmin:(1 / T(npoints)):(1 - pmin)
+    return range(pmin, 1 - pmin; length=npoints)
 end
 
 as_array(x::AbstractArray) = x

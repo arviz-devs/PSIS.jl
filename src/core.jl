@@ -391,19 +391,29 @@ end
 
 function psis_tail!(logw, logμ)
     T = eltype(logw)
+    M = length(logw)
     logw_max = logw[end]
-    # to improve numerical stability, we first shift the log-weights to have a maximum of 0,
-    # equivalent to scaling the weights to have a maximum of 1.
-    μ_scaled = exp(logμ - logw_max)
-    w_scaled = (logw .= exp.(logw .- logw_max) .- μ_scaled)
-    tail_dist = fit_gpd(w_scaled; prior_adjusted=true, sorted=true)
-    # undo the scaling
+    # The generalized Pareto distribution is fit to the exceedances of the weights scaled to
+    # have a maximum of 1. They can underflow, so they are only handled on the log scale,
+    # relative to the largest one, and computed from differences of the log-weights.
+    logμ_scaled = logμ - logw_max
+    if iszero(logμ_scaled)
+        # the tail is constant and equal to the cutoff
+        return logw, GeneralizedPareto(zero(T), zero(T), -one(T))
+    end
+    logxmax = LogExpFunctions.log1mexp(logμ_scaled)
+    logr = map(logw) do logwᵢ
+        return (logwᵢ - logw_max) + LogExpFunctions.log1mexp(logμ - logwᵢ) - logxmax
+    end
+    k, logσ = _fit_gpd_logratios(logr, 30)
+    logσ_scaled = logσ + logxmax
+    tail_dist = prior_adjust_shape(GeneralizedPareto(zero(T), exp(logσ_scaled), k), M)
     k = pareto_shape(tail_dist)
     if isfinite(k)
-        p = uniform_probabilities(T, length(logw))
+        p = uniform_probabilities(T, M)
         @inbounds for i in eachindex(logw, p)
-            # undo scaling in the log-weights
-            logw[i] = min(log(quantile(tail_dist, p[i]) + μ_scaled), 0) + logw_max
+            logx = logσ_scaled + _log_standard_quantile(k, p[i])
+            logw[i] = min(LogExpFunctions.logaddexp(logμ_scaled, logx), 0) + logw_max
         end
     end
     return logw, tail_dist

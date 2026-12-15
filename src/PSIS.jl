@@ -1,5 +1,6 @@
 module PSIS
 
+using LinearAlgebra: LinearAlgebra
 using LogExpFunctions: LogExpFunctions
 using Printf: @sprintf
 using Statistics: Statistics

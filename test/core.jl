@@ -305,10 +305,9 @@ end
             @test_reference(
                 "references/$basename.jld2",
                 Dict("log_weights" => logw, "pareto_shape" => result.pareto_shape),
-                by =
-                    (ref, x) ->
-                        isapprox(ref["log_weights"], x["log_weights"]; rtol=1e-6) &&
-                            isapprox(ref["pareto_shape"], x["pareto_shape"]; rtol=1e-6),
+                by=(ref, x) ->
+                    isapprox(ref["log_weights"], x["log_weights"]; rtol=1e-6) &&
+                    isapprox(ref["pareto_shape"], x["pareto_shape"]; rtol=1e-6),
             )
         end
     end
@@ -316,6 +315,43 @@ end
     # https://github.com/arviz-devs/PSIS.jl/issues/27
     @testset "no failure for very low log-weights" begin
         psis(rand(1000) .- 1500)
+    end
+
+    # https://github.com/arviz-devs/PSIS.jl/issues/111
+    # With `spread = 1e5` the exceedances underflow, with `spread = 1e3` they do not but the
+    # shape is large
+    @testset "tail weights that underflow (spread = $spread)" for spread in (1e3, 1e5)
+        logr = -spread .* sort(rand(StableRNG(1), 100))
+        result = @test_logs (:warn, r"Pareto shape k = .* > 1") psis(logr; normalize=false)
+        # fit to the exceedances of the tail weights scaled to a maximum of 1, which do not
+        # underflow in BigFloat
+        M = result.tail_length
+        logr_sorted = sort(big.(logr))
+        logw_max = logr_sorted[end]
+        x =
+            exp.(logr_sorted[(end - M + 1):end] .- logw_max) .-
+            exp(logr_sorted[end - M] - logw_max)
+        tail_dist = PSIS.fit_gpd(x; sorted=true)
+        @test result.pareto_shape ≈ tail_dist.k
+        # σ underflows for `spread = 1e5`
+        @test result.tail_dist.σ ≈ Float64(tail_dist.σ)
+        @test all(isfinite, result.log_weights)
+        @test maximum(result.log_weights) == maximum(logr)
+    end
+
+    @testset "failed fit keeps the log-weights" begin
+        # over a quarter of the tail equals the cutoff, so the fit fails
+        logr = vcat(zeros(960), range(1, 3; length=40))
+        result = psis(logr; normalize=false, warn=false)
+        @test isnan(result.pareto_shape)
+        @test result.log_weights == logr
+    end
+
+    @testset "tail equal to the cutoff" begin
+        logr = vcat(randn(StableRNG(1), 900), fill(5.0, 100))
+        result = psis(logr; normalize=false)
+        @test result.pareto_shape == -1
+        @test result.log_weights == logr
     end
 
     @testset "compatibility with arrays with named axes/dims" begin
