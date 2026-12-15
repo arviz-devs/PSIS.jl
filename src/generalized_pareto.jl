@@ -27,21 +27,16 @@ struct GeneralizedPareto{T}
 end
 GeneralizedPareto(μ, σ, k) = GeneralizedPareto(Base.promote(μ, σ, k)...)
 
-function quantile(d::GeneralizedPareto{T}, p::Real) where {T<:Real}
-    nlog1pp = -log1p(-p * one(T))
-    k = d.k
-    z = abs(k) < eps() ? nlog1pp : expm1(k * nlog1pp) / k
-    return muladd(d.σ, z, d.μ)
-end
-
-#
-# MLE
-#
-
-function _fit_gpd_mle_given_mu_theta(x::AbstractArray, μ, θ)
-    k = Statistics.mean(xi -> log1p(θ * (xi - μ)), x) # mle estimate of k
-    σ = k / θ
-    return GeneralizedPareto(μ, σ, k)
+# logarithm of the quantile of `GeneralizedPareto(0, 1, k)` at `p`
+function _log_standard_quantile(k::Real, p::Real)
+    nlog1pp = -log1p(-p)
+    if abs(k) < eps()
+        return log(nlog1pp)
+    elseif k > 0
+        return LogExpFunctions.logexpm1(k * nlog1pp) - log(k)
+    else
+        return LogExpFunctions.log1mexp(k * nlog1pp) - log(-k)
+    end
 end
 
 #
@@ -94,53 +89,54 @@ function fit_gpd_empiricalbayes(
         # the uniform distribution
         return GeneralizedPareto(μ, xmax - μ, -1)
     end
-    # estimate θ using empirical bayes
-    θ_hat = _fit_gpd_θ_empirical_bayes(μ, xsorted, min_points)
-    # estimate remaining parameters using MLE
-    return _fit_gpd_mle_given_mu_theta(xsorted, μ, θ_hat)
+    xmax_μ = xmax - μ
+    logr = map(xi -> log(xi - μ) - log(xmax_μ), xsorted)
+    k, logσ = _fit_gpd_logratios(logr, min_points)
+    return GeneralizedPareto(μ, exp(logσ) * xmax_μ, k)
 end
 
-# estimate θ̂ = ∫θp(θ|x,μ)dθ, i.e. the posterior mean using quadrature over grid
-# of minimum length `min_points + floor(sqrt(length(x)))` uniformly sampled over an
-# empirical prior
-function _fit_gpd_θ_empirical_bayes(μ, xsorted, min_points)
-    T = Base.promote_eltype(xsorted, μ)
-    n = length(xsorted)
-
-    # empirical prior on y = r/(xmax-μ) + θ
-    θ_prior = _gpd_empirical_prior(μ, xsorted, n)
-
-    # quadrature points uniformly spaced on the quantiles of the θ prior
-    npoints = min_points + floor(Int, sqrt(n))
-    p = uniform_probabilities(T, npoints)
-    θ = map(Base.Fix1(quantile, θ_prior), p)
-
-    # estimate mean θ over the quadrature points
-    # with weights as the normalized profile likelihood
-    lθ = map(θ -> _gpd_profile_loglikelihood(μ, θ, xsorted, n), θ)
-    lθ_norm = LogExpFunctions.logsumexp(lθ)
-    θ_hat = @inbounds sum(1:npoints) do j
-        wⱼ = exp(lθ[j] - lθ_norm)
-        return θ[j] * wⱼ
+# Fit a generalized Pareto distribution with location 0 to the exceedances given by `logr`,
+# the sorted logarithms of the exceedances relative to the largest one. Return the shape `k`
+# and the logarithm of the scale relative to the largest exceedance.
+#
+# The estimate of θ = k/σ is its posterior mean, computed with quadrature over a grid of
+# `min_points + floor(sqrt(length(logr)))` points uniformly spaced on the quantiles of an
+# empirical prior, and k is its MLE given θ. In units of the first quartile x₂₅ of the
+# exceedances, the grid of φ = θ x₂₅ is bounded, so only the ratios ρᵢ = xᵢ / x₂₅ can
+# overflow or underflow.
+function _fit_gpd_logratios(logr::AbstractVector{T}, min_points::Int) where {T<:Real}
+    if -expm1(first(logr)) ≤ sqrt(eps(T))
+        # support is nearly a point, see `fit_gpd_empiricalbayes`
+        return -one(T), zero(T)
     end
-
-    return θ_hat
+    n = length(logr)
+    logr₂₅ = logr[max(fld(n + 2, 4), 1)]
+    ρ = exp.(logr .- logr₂₅)
+    # the empirical prior of Zhang & Stephens (2009) for φ is
+    # GeneralizedPareto(-r₂₅, 1/6, 1/2), whose quantiles are z/6 - r₂₅ with
+    # z = 2 expm1(-log1p(-p) / 2)
+    r₂₅ = exp(logr₂₅)
+    p = uniform_probabilities(T, min_points + floor(Int, sqrt(n)))
+    φ = map(pⱼ -> expm1(-log1p(-pⱼ) / 2) / 3 - r₂₅, p)
+    # profile log-likelihood up to a constant, with σ / x₂₅ = k/φ
+    lθ = map(φ) do φⱼ
+        kⱼ = _gpd_k_given_φ(ρ, logr, logr₂₅, φⱼ)
+        return -n * (log(kⱼ / φⱼ) + kⱼ + 1)
+    end
+    # posterior mean of φ, with the weights relative to the largest one
+    w = (lθ .= exp.(lθ .- maximum(lθ)))
+    φ_hat = mapreduce(*, +, w, φ) / sum(w)
+    k = _gpd_k_given_φ(ρ, logr, logr₂₅, φ_hat)
+    return k, log(k / φ_hat) + logr₂₅
 end
 
-# Zhang & Stephens, 2009
-function _gpd_empirical_prior(μ, xsorted, n=length(xsorted))
-    xmax = xsorted[n]
-    μ_star = -inv(xmax - μ)
-    x_25 = xsorted[max(fld(n + 2, 4), 1)]
-    σ_star = inv(6 * (x_25 - μ))
-    k_star = 1//2
-    return GeneralizedPareto(μ_star, σ_star, k_star)
-end
-
-# compute log joint likelihood p(x|μ,θ), with k the MLE given θ and x
-function _gpd_profile_loglikelihood(μ, θ, x, n=length(x))
-    d = _fit_gpd_mle_given_mu_theta(x, μ, θ)
-    return -n * (log(d.σ) + d.k + 1)
+# MLE of the shape given φ = θ x₂₅, the mean of log1p.(φ .* ρ). A product that overflows is
+# replaced by its logarithm log(φ) + log(ρᵢ).
+function _gpd_k_given_φ(ρ, logr, logr₂₅, φ)
+    return Statistics.mean(eachindex(ρ, logr)) do i
+        t = φ * ρ[i]
+        return isfinite(t) ? log1p(t) : log(φ) + (logr[i] - logr₂₅)
+    end
 end
 
 function prior_adjust_shape(d::GeneralizedPareto, n, k_prior=1//2, nobs=10)
