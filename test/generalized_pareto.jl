@@ -24,6 +24,11 @@ using Test
             @test dhat.σ == 0.0
             @test dhat.k == -1
         end
+        @testset "support nearly a point above μ" begin
+            dhat = PSIS.fit_gpd(fill(2.0, 100); prior_adjusted=false)
+            @test dhat.σ == 2.0
+            @test dhat.k == -1
+        end
         @testset "data that are nearly constant but not relative to μ" begin
             μ = 1e8
             x = μ .+ rand(StableRNG(1), Distributions.GeneralizedPareto(0, 0.01, 0.3), 1000)
