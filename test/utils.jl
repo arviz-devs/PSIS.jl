@@ -50,4 +50,13 @@ using DimensionalData: Dimensions, DimArray
         x = randn(100, 4, 10)
         @test PSIS._sample_dims(x) === (1, 2)
     end
+
+    @testset "uniform_probabilities" begin
+        @testset for T in (Float32, Float64, BigFloat), npoints in (1, 2, 3, 10, 1033)
+            p = PSIS.uniform_probabilities(T, npoints)
+            @test eltype(p) === T
+            @test length(p) == npoints
+            @test p ≈ [(i - T(1//2)) / npoints for i in 1:npoints]
+        end
+    end
 end
